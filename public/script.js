@@ -1274,24 +1274,32 @@ function renderMonthView() {
     grid.appendChild(blank);
   }
 
+  const PRIORITY_ORDER = { '高': 0, '中': 1, '低': 2 };
+  const MAX_CHIPS = 2;   // 1マスに表示するタスク名の最大数
+
   for (let d = 1; d <= daysInMonth; d++) {
     const dateStr = toDateStr(new Date(y, m, d));
     const items   = byDate[dateStr] || [];
-    const undone  = items.filter(t => !t.done).length;
 
-    let countHtml = '';
-    if (items.length > 0) {
-      countHtml = undone > 0
-        ? `<span class="month-count">${undone}</span>`
-        : `<span class="month-count is-done">✓</span>`;
-    }
+    // 未完了を優先度順に、完了済みは後ろに並べる
+    const sortedItems = [...items].sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      return (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1);
+    });
+
+    const chipsHtml = sortedItems.slice(0, MAX_CHIPS).map(t =>
+      `<span class="month-chip mode-${t.mode}${t.done ? ' is-done' : ''}">${escapeHtml(t.title)}</span>`
+    ).join('');
+    const moreHtml = sortedItems.length > MAX_CHIPS
+      ? `<span class="month-more">+${sortedItems.length - MAX_CHIPS}</span>`
+      : '';
 
     const cell = document.createElement('button');
     cell.type = 'button';
     cell.className = 'month-cell'
       + (dateStr === todayStr ? ' is-today' : '')
       + (dateStr === selectedDate ? ' is-selected' : '');
-    cell.innerHTML = `<span class="month-day">${d}</span>${countHtml}`;
+    cell.innerHTML = `<span class="month-day">${d}</span>${chipsHtml}${moreHtml}`;
     cell.addEventListener('click', () => selectDate(dateStr));
     grid.appendChild(cell);
   }
