@@ -1338,3 +1338,15 @@ select {
   color: #6b7280;
   text-align: center;
 }
+
+.notify-row { display: flex; gap: 0.5rem; margin: 0.5rem 0; flex-wrap: wrap; }
+#btn-notify, #btn-notify-test {
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #111827;
+  border-radius: 8px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.8rem;
+  font-family: inherit;
+  cursor: pointer;
+}

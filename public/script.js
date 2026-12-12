@@ -159,6 +159,7 @@ async function handleLogin() {
 
 // ===== ログアウト =====
 async function handleLogout() {
+  try { await removePushSubscription(); } catch (e) {}
   await supabaseClient.auth.signOut();
   document.getElementById('main-app').style.display = 'none';
   document.getElementById('auth-screen').style.display = 'flex';
@@ -198,6 +199,10 @@ function backToModeSelect() {
 }
 
 window.onload = async function () {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  refreshNotifyButton();
   const today = new Date();
   const options = { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' };
   document.getElementById('today-date').textContent = today.toLocaleDateString('ja-JP', options);
@@ -1401,6 +1406,176 @@ async function clearDoneMonth() {
   } catch (err) {
     alert('削除に失敗しました。');
   }
+}
+
+// ============================================================
+// 通知（Web Push）
+// ============================================================
+
+// この端末・この画面で、通知が使えるか
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+// 公開キー（base64url）を、subscribe() が求める形式に変換する
+function urlBase64ToUint8Array(base64) {
+  const padded = (base64 + '='.repeat((4 - (base64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(padded);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+const NOTIFY_UNSUPPORTED_MSG =
+  'この画面では通知を使えません。\n\n' +
+  'iPhoneの場合：Safariでこのページを開き、「共有」→「ホーム画面に追加」で追加して、' +
+  'ホーム画面のアイコンから開いてください（iOS 16.4以上が必要です）。\n' +
+  'LINE内のブラウザでは使えません。';
+
+// 通知ボタンの表示を、今の状態に合わせる
+async function refreshNotifyButton() {
+  const btn     = document.getElementById('btn-notify');
+  const testBtn = document.getElementById('btn-notify-test');
+  if (!btn || !testBtn) return;
+
+  testBtn.style.display = 'none';
+
+  if (!pushSupported()) {
+    btn.textContent = '🔔 通知について';
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    btn.textContent = '🔕 通知はブロック中';
+    return;
+  }
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      btn.textContent = '🔔 通知：オン';
+      testBtn.style.display = '';
+    } else {
+      btn.textContent = '🔔 通知をオン';
+    }
+  } catch (err) {
+    btn.textContent = '🔔 通知をオン';
+  }
+}
+
+// 通知をオンにする（許可を求め、この端末をサーバーに登録する）
+async function enableNotifications() {
+  // 許可の確認は、タップの直後に呼ぶ必要がある（iPhoneの仕様）ため、最初に実行する
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    alert('通知が許可されませんでした。\n設定アプリの「通知」から、このアプリの通知を許可してください。');
+    return;
+  }
+
+  const { data: { session } } = await supabaseClient.auth.getSession();
+
+  const keyRes = await fetch('/api/push-public-key');
+  if (!keyRes.ok) throw new Error('通知の設定がまだ完了していません');
+  const { publicKey } = await keyRes.json();
+
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey)
+    });
+  }
+
+  const res = await fetch('/api/push-subscribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${session.access_token}`
+    },
+    body: JSON.stringify(sub.toJSON())
+  });
+
+  if (!res.ok) {
+    await sub.unsubscribe();
+    throw new Error('登録に失敗しました');
+  }
+}
+
+// この端末の通知登録を削除する（サーバーと端末の両方）。失敗しても例外は出さない
+async function removePushSubscription() {
+  if (!pushSupported()) return;
+
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+
+  try {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (session) {
+      await fetch('/api/push-unsubscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({ endpoint: sub.endpoint })
+      });
+    }
+  } catch (err) {
+    // サーバーへの通知に失敗しても、端末側の解除は続ける
+  }
+  await sub.unsubscribe();
+}
+
+// 通知ボタン：オン・オフの切り替え
+async function toggleNotifications() {
+  if (!pushSupported()) {
+    alert(NOTIFY_UNSUPPORTED_MSG);
+    return;
+  }
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+
+    if (sub) {
+      if (!confirm('この端末の通知をオフにしますか？')) return;
+      await removePushSubscription();
+    } else {
+      await enableNotifications();
+    }
+  } catch (err) {
+    alert('通知の設定に失敗しました。\n' + (err.message || ''));
+  }
+  await refreshNotifyButton();
+}
+
+// テスト通知を送る
+async function sendTestNotification() {
+  const btn = document.getElementById('btn-notify-test');
+  btn.disabled = true;
+
+  try {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    const res = await fetch('/api/push-test', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${session.access_token}` }
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (res.ok) {
+      alert('テスト通知を送りました。数秒以内に届きます。');
+    } else {
+      alert('送信できませんでした。\n' + (data.error || `（状態：${res.status}）`));
+    }
+  } catch (err) {
+    alert('送信に失敗しました。');
+  }
+
+  btn.disabled = false;
+  await refreshNotifyButton();
 }
 
 // ===== XSS対策 =====
