@@ -11,8 +11,10 @@
 //   VAPID_PUBLIC_KEY      … プッシュ通知用の公開キー
 //   VAPID_PRIVATE_KEY     … プッシュ通知用の秘密キー（秘密。Cloudflareの画面にだけ登録）
 //   VAPID_SUBJECT         … プッシュ通知の連絡先（例：mailto:あなたのメール）
+//   NOTIFY_MORNING_HOUR   … （任意）朝の通知を始める時。既定は6。動作確認のときだけ変える
 
 import { sendPush, isAllowedEndpoint } from './push.js';
+import { runNotifications } from './notify.js';
 
 // update-task で更新を許可する項目（これ以外の項目は無視する）
 const ALLOWED_TASK_FIELDS = ['title', 'subject', 'deadline', 'priority', 'done', 'start_time', 'end_time'];
@@ -401,5 +403,14 @@ export default {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       return json({ error: err.message }, 500);
     }
+  },
+
+  // Cron Trigger（wrangler.jsonc の triggers.crons）から5分ごとに呼ばれる
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(
+      runNotifications(env, event.scheduledTime).catch((err) => {
+        console.error('通知の処理に失敗しました:', err.message);
+      })
+    );
   },
 };

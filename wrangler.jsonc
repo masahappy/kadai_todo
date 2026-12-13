@@ -12,5 +12,10 @@
     "directory": "./public",
     // /api/ で始まる住所だけ、worker/index.js で処理する。それ以外は画面のファイルを返す
     "run_worker_first": ["/api/*"]
+  },
+
+  // 5分ごとに worker/index.js の scheduled() を呼ぶ（通知の判定。UTC基準の指定）
+  "triggers": {
+    "crons": ["*/5 * * * *"]
   }
 }
