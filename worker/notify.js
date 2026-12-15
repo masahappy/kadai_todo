@@ -192,7 +192,7 @@ export async function runNotifications(env, nowMs = Date.now()) {
         taskId: '',
         kind: 'morning',
         payload: buildMorningPayload(list, date),
-        options: { ttl: 6 * 3600 },
+        options: { urgency: 'high', ttl: 6 * 3600 },
       });
     });
   }

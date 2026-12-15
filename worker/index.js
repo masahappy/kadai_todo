@@ -408,9 +408,16 @@ export default {
   // Cron Trigger（wrangler.jsonc の triggers.crons）から5分ごとに呼ばれる
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
-      runNotifications(env, event.scheduledTime).catch((err) => {
-        console.error('通知の処理に失敗しました:', err.message);
-      })
+      runNotifications(env, event.scheduledTime)
+        .then((stats) => {
+          // 何か送った・失敗したときだけ記録する（Logsで確認できる）
+          if (stats.morning || stats.day60 || stats.day10 || stats.failed) {
+            console.log('通知を処理しました:', JSON.stringify(stats));
+          }
+        })
+        .catch((err) => {
+          console.error('通知の処理に失敗しました:', err.message);
+        })
     );
   },
 };
