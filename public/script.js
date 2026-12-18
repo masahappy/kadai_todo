@@ -338,7 +338,8 @@ function applyModeToForm() {
   const m = formMode || currentMode;
   const hasDate = (m === 'week' || m === 'month');
   document.getElementById('deadline-block').style.display = hasDate ? '' : 'none';
-  document.getElementById('time-fields').style.display   = (m === 'day') ? '' : 'none';
+  // 時刻欄は、1dayと1monthで表示する（1weekは日付のみ）
+  document.getElementById('time-fields').style.display   = (m === 'day' || m === 'month') ? '' : 'none';
   document.querySelector('#deadline-block .field-label').textContent =
     (m === 'month') ? '📅 日付' : '📅 締切日';
 }
@@ -407,8 +408,8 @@ function openEditModal(id) {
     setSelectValue('input-end-hour',   task.end_time.slice(0, 2));
     setSelectValue('input-end-minute', task.end_time.slice(3, 5));
   }
-  // 1day：開始時刻があって終了時刻がない課題は「終了未定」にチェックを入れる
-    if (task.mode === 'day' && task.start_time && !task.end_time) {
+  // 開始時刻があって終了時刻がない課題（1day・1month）は「終了未定」にチェックを入れる
+  if ((task.mode === 'day' || task.mode === 'month') && task.start_time && !task.end_time) {
     document.getElementById('input-end-time-unknown').checked = true;
     toggleEndTimeInput();
   }
@@ -596,12 +597,13 @@ async function addTask() {
 
   const startHour   = document.getElementById('input-start-hour').value;
   const startMinute = document.getElementById('input-start-minute').value;
-  const startTime = (taskMode === 'day' && startHour) ? `${startHour}:${startMinute}` : null;
+  const hasTime = (taskMode === 'day' || taskMode === 'month');   // 時刻を持つのは1dayと1month
+  const startTime = (hasTime && startHour) ? `${startHour}:${startMinute}` : null;
 
   const endTimeUnknown = document.getElementById('input-end-time-unknown').checked;
   const endHour   = document.getElementById('input-end-hour').value;
   const endMinute = document.getElementById('input-end-minute').value;
-  const endTime = (taskMode === 'day' && startHour && !endTimeUnknown && endHour) ? `${endHour}:${endMinute}` : null;
+  const endTime = (hasTime && startHour && !endTimeUnknown && endHour) ? `${endHour}:${endMinute}` : null;
 
   // 追加・編集で共通の項目
   const fields = {
@@ -795,12 +797,16 @@ async function deleteTask(id) {
 // ===== 完了済みタスクをまとめて削除する =====
 async function clearDoneTasks(mode) {
   const selected = (mode === 'day') ? currentCategoryDay : currentCategory;
-  const doneTasks = tasks.filter(t =>
-    t.mode === mode && t.done && (selected === null || getCategory(t) === selected)
+  // 1dayは、画面に出ている課題（今日の1monthの課題を含む）と同じ範囲を対象にする
+  const pool = (mode === 'day') ? getDayViewTasks() : tasks.filter(t => t.mode === mode);
+  const doneTasks = pool.filter(t =>
+    t.done && (selected === null || getCategory(t) === selected)
   );
 
   if (doneTasks.length === 0) return;
-  if (!confirm(`完了済みの${doneTasks.length}件を削除しますか？`)) return;
+  const note = (mode === 'day' && doneTasks.some(t => t.mode === 'month'))
+    ? '\n（今日の1monthの課題も含みます）' : '';
+  if (!confirm(`完了済みの${doneTasks.length}件を削除しますか？${note}`)) return;
 
   try {
     const { data: { session } } = await supabaseClient.auth.getSession();
@@ -1027,6 +1033,17 @@ function formatTime(timeStr) {
   return timeStr.slice(0, 5); // "09:00:00" -> "09:00"
 }
 
+// ===== 1dayの画面に出す課題：1dayの課題 ＋ 今日が日付の1monthの課題 =====
+function getDayViewTasks() {
+  const todayStr = toDateStr(new Date());
+  return tasks.filter(t => t.mode === 'day' || (t.mode === 'month' && t.deadline === todayStr));
+}
+
+// 1dayの画面で、1monthの課題だけに付ける「月」のバッジ
+function monthBadge(task) {
+  return task.mode === 'month' ? '<span class="mode-badge mode-month">月</span>' : '';
+}
+
 const HOUR_HEIGHT = 60; // 1時間あたりの高さ(px)
 
 // ===== 時間軸の背景（0時〜24時の目盛り）を作る =====
@@ -1064,7 +1081,7 @@ function renderCurrentTimeLine() {
 // ===== 今日のタスクビューを描画する =====
 function renderTodayView() {
   // カテゴリ別タブ（1day）。選択中のカテゴリの課題だけを表示する
-  const dayAll = tasks.filter(t => t.mode === 'day');
+  const dayAll = getDayViewTasks();
   currentCategoryDay = renderCategoryTabs('day-category-tabs', dayAll, dayAll, currentCategoryDay, selectCategoryDay);
   const inCategory = t => currentCategoryDay === null || getCategory(t) === currentCategoryDay;
 
@@ -1141,7 +1158,7 @@ function renderTodayView() {
       <button class="check-btn" onclick="toggleDone('${task.id}')" title="完了にする"></button>
       <div class="timeline-content">
         <span class="timeline-time">${timeLabel}</span>
-        <span class="task-title">${escapeHtml(task.title)}</span>
+        ${monthBadge(task)}<span class="task-title">${escapeHtml(task.title)}</span>
         ${task.subject ? `<span class="badge">${escapeHtml(task.subject)}</span>` : ''}
         ${undeterminedTag}
       </div>
@@ -1157,7 +1174,7 @@ function renderTodayView() {
     item.className = 'anytime-item';
         item.innerHTML = `
       <div class="task-info">
-        <span class="task-title">${escapeHtml(task.title)}</span>
+        ${monthBadge(task)}<span class="task-title">${escapeHtml(task.title)}</span>
         ${task.subject ? `<span class="badge">${escapeHtml(task.subject)}</span>` : ''}
       </div>
       <div class="anytime-actions">
@@ -1183,7 +1200,7 @@ function renderTodayView() {
     item.innerHTML = `
       <button class="check-btn checked" onclick="toggleDone('${task.id}')" title="未完了に戻す">✓</button>
       <div class="task-info">
-        <span class="task-title">${escapeHtml(task.title)}</span>
+        ${monthBadge(task)}<span class="task-title">${escapeHtml(task.title)}</span>
         ${task.subject ? `<span class="badge">${escapeHtml(task.subject)}</span>` : ''}
       </div>
       <button class="delete-btn" onclick="deleteTask('${task.id}')" title="削除">🗑</button>
@@ -1337,15 +1354,25 @@ function renderMonthDayList(items) {
   const MODE_LABEL = { day: '日', week: '週', month: '月' };
   const PRIORITY_ORDER = { '高': 0, '中': 1, '低': 2 };
 
+  // その課題の開始時刻（1dayと1monthだけが時刻を持つ。なければ空文字）
+  const timeOf = t => ((t.mode === 'day' || t.mode === 'month') && t.start_time) ? formatTime(t.start_time) : '';
+
+  // 未完了を先に、時刻ありを時刻順に、時刻なしは優先度順に並べる
   const sorted = [...items].sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1;
+    const at = timeOf(a), bt = timeOf(b);
+    if (at && bt) {
+      if (at !== bt) return at < bt ? -1 : 1;
+    } else if (at || bt) {
+      return at ? -1 : 1;
+    }
     return (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1);
   });
 
   sorted.forEach(task => {
     let timeText = '';
-    if (task.mode === 'day' && task.start_time) {
-      timeText = formatTime(task.start_time) + (task.end_time ? ` 〜 ${formatTime(task.end_time)}` : '');
+    if (timeOf(task)) {
+      timeText = timeOf(task) + (task.end_time ? ` 〜 ${formatTime(task.end_time)}` : '');
     }
 
     const card = document.createElement('div');
