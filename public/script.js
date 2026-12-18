@@ -10,7 +10,7 @@ const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_
 let tasks    = [];  // Supabaseから読み込んだタスクをここに保持
 let schedule = JSON.parse(localStorage.getItem('kadai-schedule')) || {};
 let currentFilter = 'すべて';
-let currentMode = null;  // 'day' または 'week'
+let currentMode = null;  // 'day' または 'month'
 
 // ===== IDで課題を探す（数値でも文字列でも一致させる） =====
 function findTask(id) {
@@ -178,13 +178,13 @@ async function selectMode(mode) {
   document.getElementById('main-app').style.display = 'block';
 
   document.getElementById('day-mode-content').style.display   = (mode === 'day')   ? 'block' : 'none';
-  document.getElementById('week-mode-content').style.display  = (mode === 'week')  ? 'block' : 'none';
   document.getElementById('month-mode-content').style.display = (mode === 'month') ? 'block' : 'none';
 
   if (mode === 'month') {
     const now = new Date();
     monthCursor  = new Date(now.getFullYear(), now.getMonth(), 1);
     selectedDate = toDateStr(now);
+    applyMonthView();
   }
 
   await loadSchedule();
@@ -493,10 +493,10 @@ async function loadSchedule() {
 
 // ===== AIアドバイスを取得する =====
 async function getAIAdvice() {
-    const undoneTasks = tasks.filter(t => t.mode === 'week' && !t.done);
+  const undoneTasks = getWeekTasks().filter(t => !t.done);   // 表示中の週の未完了課題
 
   if (undoneTasks.length === 0) {
-    alert('未完了の課題がありません！');
+    alert('この週の未完了の課題がありません！');
     return;
   }
 
@@ -509,7 +509,7 @@ async function getAIAdvice() {
   resultEl.innerHTML = '<p class="ai-loading">AIが分析しています。少しお待ちください...</p>';
 
   const taskList = undoneTasks.map(t =>
-    `・${t.title}（カテゴリ：${t.subject || 'なし'}、締切：${t.deadline || '未設定'}、優先度：${t.priority}）`
+    `・${t.title}（カテゴリ：${t.subject || 'なし'}、締切：${getTaskDate(t) || '未設定'}、優先度：${t.priority}）`
   ).join('\n');
 
   const scheduleText = `
@@ -525,7 +525,7 @@ async function getAIAdvice() {
 
   const prompt = `
 あなたは大学生の課題管理をサポートするAIアシスタントです。
-以下の情報をもとに、今週の効率的な課題スケジュールを提案してください。
+以下の情報をもとに、この1週間（${getWeekRange(selectedDate).start}〜${getWeekRange(selectedDate).end}）の効率的な課題スケジュールを提案してください。
 
 【未完了の課題】
 ${taskList}
@@ -798,7 +798,9 @@ async function deleteTask(id) {
 async function clearDoneTasks(mode) {
   const selected = (mode === 'day') ? currentCategoryDay : currentCategory;
   // 1dayは、画面に出ている課題（今日の1monthの課題を含む）と同じ範囲を対象にする
-  const pool = (mode === 'day') ? getDayViewTasks() : tasks.filter(t => t.mode === mode);
+  const pool = (mode === 'day') ? getDayViewTasks()
+             : (mode === 'week') ? getWeekTasks()    // 週表示：表示中の週の課題
+             : tasks.filter(t => t.mode === mode);
   const doneTasks = pool.filter(t =>
     t.done && (selected === null || getCategory(t) === selected)
   );
@@ -869,7 +871,7 @@ function formatDeadline(deadlineStr) {
 // ===== 統計を更新する =====
 function updateStats() {
   const modeTasks = (currentMode === 'month')
-    ? getMonthTasks()
+    ? (monthView === 'week' ? getWeekTasks() : getMonthTasks())
     : tasks.filter(t => t.mode === currentMode);
   const undone = modeTasks.filter(t => !t.done).length;
   const done   = modeTasks.filter(t => t.done).length;
@@ -898,17 +900,68 @@ function updateStats() {
 // ===== タスク一覧を描画する =====
 function renderTasks() {
   updateStats();
-  if (currentMode === 'month') renderMonthView();
+  if (currentMode === 'month') {
+    if (monthView === 'week') renderWeekList();
+    else renderMonthView();
+  }
+  renderTodayView();
+}
+
+// ===== 週表示：選択日を含む週（日〜土）の範囲と課題 =====
+function getWeekRange(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const base  = new Date(y, m - 1, d);
+  const start = new Date(y, m - 1, d - base.getDay());
+  const end   = new Date(y, m - 1, d - base.getDay() + 6);
+  return { start: toDateStr(start), end: toDateStr(end) };
+}
+
+function getWeekTasks() {
+  if (!selectedDate) return [];
+  const r = getWeekRange(selectedDate);
+  return tasks.filter(t => {
+    const d = getTaskDate(t);
+    return d && d >= r.start && d <= r.end;
+  });
+}
+
+// ===== 月／週の表示を切り替える =====
+function setMonthView(view) {
+  monthView = (view === 'week') ? 'week' : 'month';
+  applyMonthView();
+  renderTasks();
+}
+
+function applyMonthView() {
+  const isWeek = (monthView === 'week');
+  document.getElementById('month-cal').style.display      = isWeek ? 'none' : 'block';
+  document.getElementById('month-day-wrap').style.display = isWeek ? 'none' : 'block';
+  document.getElementById('month-view-week').style.display  = isWeek ? 'block' : 'none';
+  document.getElementById('view-btn-month').classList.toggle('active', !isWeek);
+  document.getElementById('view-btn-week').classList.toggle('active', isWeek);
+  document.getElementById('btn-go-today').textContent = isWeek ? '今週' : '今月';
+}
+
+// ===== 週表示の課題一覧を描画する =====
+function renderWeekList() {
+  if (!selectedDate) return;
+
+  const range = getWeekRange(selectedDate);
+  const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+  const fmt = ds => {
+    const dt = new Date(ds + 'T00:00:00');
+    return `${dt.getMonth() + 1}/${dt.getDate()}（${weekdays[dt.getDay()]}）`;
+  };
+  document.getElementById('month-title').textContent = `${fmt(range.start)}〜${fmt(range.end)}`;
 
   const list     = document.getElementById('task-list');
   const emptyMsg = document.getElementById('empty-msg');
 
-  const weekTasks = tasks.filter(t => t.mode === 'week');
+  const weekTasks = getWeekTasks();
   const hasWeekDone = weekTasks.some(t => t.done);
   document.getElementById('btn-clear-done-week').style.display = hasWeekDone ? 'inline-block' : 'none';
 
   let filtered;
-  
   if      (currentFilter === 'すべて')   filtered = weekTasks;
   else if (currentFilter === '未完了')   filtered = weekTasks.filter(t => !t.done);
   else if (currentFilter === '完了済み') filtered = weekTasks.filter(t => t.done);
@@ -919,27 +972,44 @@ function renderTasks() {
     ? filtered
     : filtered.filter(t => getCategory(t) === currentCategory);
 
+  const MODE_LABEL = { day: '日', week: '週' };
+  const PRIORITY_ORDER = { '高': 0, '中': 1, '低': 2 };
+  const timeOf = t => ((t.mode === 'day' || t.mode === 'month') && t.start_time) ? formatTime(t.start_time) : '';
+
+  // 未完了を先に、日付順、同じ日は時刻あり（時刻順）→ 時刻なし（優先度順）
   const sorted = [...visible].sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1;
-    if (!a.deadline) return 1;
-    if (!b.deadline) return -1;
-    return new Date(a.deadline) - new Date(b.deadline);
+    const ad = getTaskDate(a), bd = getTaskDate(b);
+    if (ad !== bd) return ad < bd ? -1 : 1;
+    const at = timeOf(a), bt = timeOf(b);
+    if (at && bt) {
+      if (at !== bt) return at < bt ? -1 : 1;
+    } else if (at || bt) {
+      return at ? -1 : 1;
+    }
+    return (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1);
   });
 
   list.innerHTML = '';
 
   if (sorted.length === 0) {
     emptyMsg.style.display = 'block';
-    renderTodayView();
     return;
   }
   emptyMsg.style.display = 'none';
 
   sorted.forEach(task => {
+    const date = getTaskDate(task);
     const card = document.createElement('div');
     card.className = `task-card${task.done ? ' is-done' : ''}`;
 
-    const deadlineClass = isUrgent(task.deadline) && !task.done ? 'deadline is-urgent' : 'deadline';
+    const deadlineClass = isUrgent(date) && !task.done ? 'deadline is-urgent' : 'deadline';
+    let timeText = '';
+    if (timeOf(task)) {
+      timeText = timeOf(task) + (task.end_time ? ` 〜 ${formatTime(task.end_time)}` : '');
+    }
+    const badge = MODE_LABEL[task.mode]
+      ? `<span class="mode-badge mode-${task.mode}">${MODE_LABEL[task.mode]}</span>` : '';
 
     card.innerHTML = `
       <button
@@ -951,8 +1021,10 @@ function renderTasks() {
       <div class="task-info">
         <div class="task-title">${escapeHtml(task.title)}</div>
         <div class="task-meta">
+          ${badge}
+          ${date ? `<span class="${deadlineClass}">📅 ${formatDeadline(date)}</span>` : ''}
+          ${timeText ? `<span class="deadline">🕐 ${timeText}</span>` : ''}
           ${task.subject ? `<span class="badge">${escapeHtml(task.subject)}</span>` : ''}
-          ${task.deadline ? `<span class="${deadlineClass}">📅 ${formatDeadline(task.deadline)}</span>` : ''}
           <span class="priority priority-${task.priority}">${task.priority}</span>
         </div>
       </div>
@@ -963,7 +1035,6 @@ function renderTasks() {
 
     list.appendChild(card);
   });
-  renderTodayView();
 }
 
 
@@ -1218,6 +1289,7 @@ function renderTodayView() {
 let monthCursor  = null;   // 表示中の月の1日（Date）
 let selectedDate = null;   // 選択中の日付（'YYYY-MM-DD'）
 let formMode     = null;   // 追加・編集中の課題のモード
+let monthView    = 'month'; // 1monthの表示形式：'month'（カレンダー）または 'week'（週）
 
 // ローカル時間で 'YYYY-MM-DD' にする（toISOStringはUTCになり1日ずれるので使わない）
 function toDateStr(d) {
@@ -1228,7 +1300,7 @@ function toDateStr(d) {
 }
 
 // カレンダー上で、その課題を置く日付（なければnull）
-//   1day  : 作成日  /  1week・1month : deadline
+//   1day  : 作成日  /  1month（旧1weekを含む） : deadline
 function getTaskDate(task) {
   if (task.mode === 'day') {
     return task.created_at ? toDateStr(new Date(task.created_at)) : null;
@@ -1247,6 +1319,20 @@ function getMonthTasks() {
 }
 
 function changeMonth(delta) {
+  // 週表示のときは、1週間ずつ移動する
+  if (monthView === 'week') {
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    const moved = new Date(y, m - 1, d + 7 * delta);
+    const movedStr = toDateStr(moved);
+    const todayStr = toDateStr(new Date());
+    const r = getWeekRange(movedStr);
+    // 今日を含む週に戻ったときは、今日を選択する
+    selectedDate = (todayStr >= r.start && todayStr <= r.end) ? todayStr : movedStr;
+    const sel = new Date(selectedDate + 'T00:00:00');
+    monthCursor = new Date(sel.getFullYear(), sel.getMonth(), 1);
+    renderTasks();
+    return;
+  }
   monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + delta, 1);
   const now = new Date();
   const isThisMonth = monthCursor.getFullYear() === now.getFullYear()
@@ -1408,7 +1494,7 @@ async function clearDoneMonth() {
 
   const month = monthCursor.getMonth() + 1;
   const hasOtherModes = doneTasks.some(t => t.mode !== 'month');
-  const note = hasOtherModes ? '\n（1day・1weekの完了済み課題も含みます）' : '';
+  const note = hasOtherModes ? '\n（1dayの完了済み課題も含みます）' : '';
   if (!confirm(`${month}月の完了済み${doneTasks.length}件を削除しますか？${note}`)) return;
 
   try {

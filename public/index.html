@@ -16,6 +16,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <meta name="color-scheme" content="light">
   <link rel="stylesheet" href="style.css">
+  <style>
+    .view-toggle { display: flex; gap: 0; margin: 0.5rem 0 0.75rem; }
+    .view-toggle-btn {
+      flex: 1; padding: 0.45rem 0; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+      border: 1px solid #c7d2fe; background: #fff; color: #4f46e5;
+    }
+    .view-toggle-btn:first-child { border-radius: 8px 0 0 8px; }
+    .view-toggle-btn:last-child  { border-radius: 0 8px 8px 0; border-left: none; }
+    .view-toggle-btn.active { background: #4f46e5; color: #fff; border-color: #4f46e5; }
+  </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -46,14 +56,6 @@
         <span class="mode-card-text">
           <span class="mode-card-title">1dayモード</span>
           <span class="mode-card-desc">今日のタスクを時間軸で管理</span>
-        </span>
-      </button>
-
-      <button class="mode-card" onclick="selectMode('week')">
-        <span class="mode-card-icon">📆</span>
-        <span class="mode-card-text">
-          <span class="mode-card-title">1weekモード</span>
-          <span class="mode-card-desc">締切や週の予定をまとめて管理</span>
         </span>
       </button>
 
@@ -123,11 +125,45 @@
       </section>
     </div>
 
-    <div id="week-mode-content" style="display:none">
+        <!-- 1monthモード -->
+    <div id="month-mode-content" style="display:none">
+      <section class="month-section">
+        <div class="month-nav">
+          <button type="button" class="month-nav-btn" onclick="changeMonth(-1)">◀</button>
+          <h2 id="month-title"></h2>
+          <button type="button" class="month-nav-btn" onclick="changeMonth(1)">▶</button>
+          <button type="button" class="month-today-btn" id="btn-go-today" onclick="goToToday()">今月</button>
+        </div>
+        <div class="view-toggle">
+          <button type="button" id="view-btn-month" class="view-toggle-btn active" onclick="setMonthView('month')">月</button>
+          <button type="button" id="view-btn-week" class="view-toggle-btn" onclick="setMonthView('week')">週</button>
+        </div>
+
+        <div id="month-cal">
+        <div class="month-weekdays">
+          <span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span>
+        </div>
+        <div id="month-grid"></div>
+        <div class="month-clear-row">
+          <button id="btn-clear-done-month" onclick="clearDoneMonth()" style="display:none">完了済みをまとめて削除</button>
+        </div>
+        </div>
+      </section>
+
+      <div id="month-day-wrap">
+      <section class="month-day-section">
+        <h3 id="month-day-title"></h3>
+        <div id="month-day-list"></div>
+        <p id="month-day-empty" class="empty-msg" style="display:none">この日のタスクはありません</p>
+      </section>
+      </div>
+
+      <!-- 週表示（旧1weekモードの機能：予定入力・AIアドバイス・課題一覧） -->
+      <div id="month-view-week" style="display:none">
       <!-- 今週の予定入力 -->
       <section class="schedule-section">
         <div class="section-header" onclick="toggleSchedule()">
-          <h2>📅 今週の予定を入力</h2>
+          <h2>📅 この週の予定を入力</h2>
           <span id="schedule-toggle-icon">▼</span>
         </div>
         <div id="schedule-body">
@@ -197,31 +233,8 @@
         <div id="task-list"></div>
         <p id="empty-msg" class="empty-msg" style="display:none">課題はありません 🎉</p>
       </section>
-    </div>
-
-        <!-- 1monthモード -->
-    <div id="month-mode-content" style="display:none">
-      <section class="month-section">
-        <div class="month-nav">
-          <button type="button" class="month-nav-btn" onclick="changeMonth(-1)">◀</button>
-          <h2 id="month-title"></h2>
-          <button type="button" class="month-nav-btn" onclick="changeMonth(1)">▶</button>
-          <button type="button" class="month-today-btn" onclick="goToToday()">今月</button>
-        </div>
-        <div class="month-weekdays">
-          <span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span>
-        </div>
-        <div id="month-grid"></div>
-        <div class="month-clear-row">
-          <button id="btn-clear-done-month" onclick="clearDoneMonth()" style="display:none">完了済みをまとめて削除</button>
-        </div>
-      </section>
-
-      <section class="month-day-section">
-        <h3 id="month-day-title"></h3>
-        <div id="month-day-list"></div>
-        <p id="month-day-empty" class="empty-msg" style="display:none">この日のタスクはありません</p>
-      </section>
+    
+      </div>
     </div>
 
     <!-- 課題追加：フローティングボタン -->
